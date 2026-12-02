@@ -13,7 +13,6 @@ from __future__ import annotations
 
 import json
 import logging
-import re
 import ssl
 import sys
 from collections.abc import Generator
@@ -48,9 +47,8 @@ SOURCETYPE_SECRET = "darkstrata:stix:secret"
 # Field the add-on stamps on secret-alert bundles and their observed-data events
 SECRET_SOURCE_FIELD = "x_darkstrata_source"
 SECRET_SOURCE = "SECRET"
-# ponytail: the Splunk-format alert bundle carries no secret marker, so SECRET_EXPOSURE
-# alerts are recognised by their report title. Switch to a label once the API emits one.
-SECRET_ALERT_NAME = re.compile(r"exposed secrets? found on infected staff machines", re.IGNORECASE)
+# Label the API puts on SECRET_EXPOSURE alert reports and on each secret finding
+SECRET_LABEL = "source:secret"
 USER_AGENT = "Splunk/TA-DarkStrata/1.2.0"
 
 
@@ -291,7 +289,7 @@ def mark_secret_alert(bundle: dict[str, Any]) -> bool:
     """
     objects = bundle.get("objects", [])
     report = next((obj for obj in objects if obj.get("type") == "report"), None)
-    if not report or not SECRET_ALERT_NAME.search(report.get("name") or ""):
+    if not report or SECRET_LABEL not in (report.get("labels") or []):
         return False
     bundle[SECRET_SOURCE_FIELD] = SECRET_SOURCE
     for obj in objects:

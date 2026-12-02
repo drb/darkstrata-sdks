@@ -428,7 +428,7 @@ def test_secrets_other_http_errors_reraise(smi_stub: Any, monkeypatch: pytest.Mo
 def test_alerts_stream_events_tags_secret_alert(smi_stub: Any, monkeypatch: pytest.MonkeyPatch) -> None:
     mod = _load("darkstrata_alerts")
     bundle = _alert_bundle()
-    bundle["objects"][0]["name"] = "1 exposed secret found on infected staff machines"
+    bundle["objects"][0].setdefault("labels", []).append("source:secret")
 
     class FakeClient:
         def __init__(self, **kwargs: Any) -> None:

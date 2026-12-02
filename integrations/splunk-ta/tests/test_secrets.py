@@ -95,7 +95,7 @@ class TestMarkSecretAlert:
 
     def test_secret_alert_is_tagged(self, sample_stix_bundle: dict[str, Any]) -> None:
         bundle = copy.deepcopy(sample_stix_bundle)
-        bundle["objects"][1]["name"] = "2 exposed secrets found on infected staff machines"
+        bundle["objects"][1].setdefault("labels", []).append("source:secret")
 
         assert self.mark(bundle) is True
         assert bundle["x_darkstrata_source"] == "SECRET"
