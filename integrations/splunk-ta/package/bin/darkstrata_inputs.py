@@ -4,6 +4,7 @@ DarkStrata Modular Inputs for Splunk
 Ingests threat intelligence from DarkStrata API endpoints:
 - /stix/indicators - Compromised credential indicators
 - /stix/alerts - Credential exposure alerts
+- /stix/secrets - Exposed secrets (API keys, tokens, private keys) from infected staff machines
 
 Uses checkpoint-based incremental sync to efficiently fetch only new data.
 """
@@ -12,6 +13,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 import ssl
 import sys
 from collections.abc import Generator
@@ -42,6 +44,13 @@ DEFAULT_PAGE_LIMIT = 100
 MAX_PAGE_LIMIT = 500
 SOURCETYPE_OBSERVED_DATA = "darkstrata:stix:observed-data"
 SOURCETYPE_ALERT = "darkstrata:stix:alert"
+SOURCETYPE_SECRET = "darkstrata:stix:secret"
+# Field the add-on stamps on secret-alert bundles and their observed-data events
+SECRET_SOURCE_FIELD = "x_darkstrata_source"
+SECRET_SOURCE = "SECRET"
+# ponytail: the Splunk-format alert bundle carries no secret marker, so SECRET_EXPOSURE
+# alerts are recognised by their report title. Switch to a label once the API emits one.
+SECRET_ALERT_NAME = re.compile(r"exposed secrets? found on infected staff machines", re.IGNORECASE)
 USER_AGENT = "Splunk/TA-DarkStrata/1.2.0"
 
 
@@ -238,6 +247,57 @@ class DarkStrataAPIClient:
                 break
 
             params["page"] = current_page + 1
+
+    def fetch_secrets(
+        self,
+        cursor: str | None = None,
+        hash_emails: bool = False,
+        limit: int = MAX_PAGE_LIMIT,
+    ) -> Generator[tuple[list[dict[str, Any]], str | None], None, None]:
+        """
+        Fetch exposed secrets from /stix/secrets, one keyset page at a time.
+
+        Yields (indicators, next_cursor) per page so the caller can checkpoint after
+        each page. Omit cursor to start from the beginning. Asks for stix21 because
+        the Splunk shape drops the secret fields (provider, type, hint, file).
+        HTTP errors (403 when the plan lacks exposed secrets) are raised unlogged.
+        """
+        params: dict[str, Any] = {"format": "stix21", "limit": min(limit, MAX_PAGE_LIMIT)}
+        if hash_emails:
+            params["hash_emails"] = "true"
+
+        while True:
+            if cursor:
+                params["cursor"] = cursor
+            response = self.session.get(f"{self.api_base_url}/stix/secrets", params=params, timeout=API_TIMEOUT)
+            response.raise_for_status()
+            data = response.json()
+            next_cursor = response.headers.get("X-Next-Cursor") or cursor
+            indicators = [obj for obj in data.get("objects", []) if obj.get("type") == "indicator"]
+            self.logger.info("Fetched %d secret indicators (next cursor %s)", len(indicators), next_cursor)
+            yield indicators, next_cursor
+
+            # Stop when the API says so, or if the cursor fails to move (never loop forever)
+            if response.headers.get("X-Has-More") != "true" or next_cursor == cursor:
+                break
+            cursor = next_cursor
+
+
+def mark_secret_alert(bundle: dict[str, Any]) -> bool:
+    """
+    Stamp x_darkstrata_source=SECRET on a SECRET_EXPOSURE alert bundle and its
+    observed-data objects, so secrets are not counted as credentials in Splunk.
+    Returns True when the bundle is a secret alert.
+    """
+    objects = bundle.get("objects", [])
+    report = next((obj for obj in objects if obj.get("type") == "report"), None)
+    if not report or not SECRET_ALERT_NAME.search(report.get("name") or ""):
+        return False
+    bundle[SECRET_SOURCE_FIELD] = SECRET_SOURCE
+    for obj in objects:
+        if obj.get("type") == "observed-data":
+            obj[SECRET_SOURCE_FIELD] = SECRET_SOURCE
+    return True
 
 
 class DarkStrataIndicatorsInput(base_modinput.BaseModInput):

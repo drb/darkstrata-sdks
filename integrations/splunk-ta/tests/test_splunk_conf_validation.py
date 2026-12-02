@@ -305,6 +305,7 @@ class TestSavedSearchesConf:
             "DarkStrata - Malware Credential Detected": ["T1555.003", "T1589.001"],
             "DarkStrata - Third Party Credential Exposure": ["T1589.001"],
             "DarkStrata - Potential Malware Campaign": ["T1555.003", "T1589.001"],
+            "DarkStrata - Exposed Secret Detected": ["T1552.001", "T1552.004"],
         }
         correlation = [
             s

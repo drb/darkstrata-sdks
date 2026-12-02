@@ -7,6 +7,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Exposed secrets. A new **DarkStrata Exposed Secrets** input pulls
+  `/stix/secrets` (API keys, tokens, private keys and database URLs taken from
+  staff machines) with its own cursor into the `darkstrata:stix:secret`
+  sourcetype. Fields: `secret_provider`, `secret_type`, `secret_hint`,
+  `file_path`, `user`, `dest`, `severity` and `mitre_technique_id`. The secret
+  itself is never sent. On a plan without exposed secrets the API returns 403;
+  the input logs one warning and skips.
+- **DarkStrata - Exposed Secret Detected** correlation search: critical for
+  aws, azure, github, gitlab, stripe, private_key and database, high otherwise.
+- **DarkStrata Exposed Secrets** dashboard.
+
+### Changed
+
+- Secret alerts from `/stix/alerts` are tagged `x_darkstrata_source=SECRET`, so
+  their observed-data gets `source_type=secret` (not `malware`) and the bundle
+  gets `alert_source=secret`. The credential correlation searches and the
+  `darkstrata_malware_source` macro skip them.
+
 ## [1.2.0] - 2026-10-19
 
 ### Added

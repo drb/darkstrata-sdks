@@ -32,6 +32,7 @@ from darkstrata_inputs import (
     DarkStrataAPIClient,
     SOURCETYPE_ALERT,
     SOURCETYPE_OBSERVED_DATA,
+    mark_secret_alert,
 )
 
 APP_NAME = "TA-darkstrata"
@@ -141,6 +142,9 @@ class DarkStrataAlerts(smi.Script):
                         if obj.get("type") == "report":
                             report_obj = obj
                             break
+
+                    # Secret alerts: tag the bundle and its observed-data as source SECRET
+                    mark_secret_alert(bundle)
 
                     event_time = None
                     if report_obj:

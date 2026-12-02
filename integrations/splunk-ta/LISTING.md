@@ -32,6 +32,7 @@ Use it to:
 - **Detect compromised credentials** before they're used maliciously
 - **Identify malware infections** through infostealer credential detection
 - **Monitor third-party risk** by tracking corporate credentials exposed on external sites
+- **Catch exposed secrets**: API keys, tokens and private keys taken from staff machines
 - **Automate incident response** via ES notable events, correlation searches and adaptive-response actions
 - **Enrich threat hunting** with credential-exposure context
 
@@ -43,13 +44,14 @@ Data is delivered in **STIX 2.1** format and mapped to the **Authentication** an
 
 **Data collection**
 
-- Two modular inputs: **Indicators** (`/stix/indicators`) and **Alerts** (`/stix/alerts`)
+- Three modular inputs: **Indicators** (`/stix/indicators`), **Alerts** (`/stix/alerts`) and **Exposed Secrets** (`/stix/secrets`)
 - Checkpoint-based incremental sync (KV Store)
 - API credentials validated on save; optional proxy support (HTTP/SOCKS5)
 
 **Data model & knowledge objects**
 
-- Sourcetypes: `darkstrata:stix:observed-data`, `darkstrata:stix:alert`
+- Sourcetypes: `darkstrata:stix:observed-data`, `darkstrata:stix:alert`, `darkstrata:stix:secret`
+- **Exposed Secrets** dashboard: secrets by provider, recent secrets with hint, file, staff login and host
 - CIM mappings for **Authentication** and **Threat Intelligence**
 - Pre-built event types, tags, macros and lookups
 

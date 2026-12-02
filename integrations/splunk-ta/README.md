@@ -255,6 +255,23 @@ Collects credential exposure alert bundles from `/stix/alerts`.
 | **Confidence Threshold** | Minimum STIX confidence (0-100)     | `0` (all)           |
 | **Hash Emails**          | SHA-256 hash emails for privacy     | Disabled            |
 
+#### Exposed Secrets Input
+
+Collects exposed secrets from `/stix/secrets`: API keys, tokens, private keys
+and database URLs that infostealer malware took from staff machines. Each event
+carries the provider, type, a hint (first and last four characters) and the
+file it came from. The secret itself is never sent.
+
+1. Navigate to **Inputs** tab
+2. Click **Create New Input** > **DarkStrata Exposed Secrets**
+3. Configure **Name** (e.g. `darkstrata_secrets`), **Interval** (`300`),
+   **Index** (`threat_intel`), **Account** and, optionally, **Hash Emails**.
+
+The input keeps its own cursor, separate from the indicators and alerts
+checkpoints; the first run collects every secret on record. Exposed secrets
+need a paid plan: on a plan without them the API returns 403, and the input
+logs one warning and skips quietly until they are available.
+
 ### Step 3: Configure Proxy (Optional)
 
 If your Splunk instance requires a proxy for outbound connections:
@@ -308,6 +325,16 @@ If your Splunk instance requires a proxy for outbound connections:
 | `confidence_threshold` | integer | `0`        | Minimum STIX confidence (0-100)        |
 | `hash_emails`          | boolean | `false`    | SHA-256 hash email addresses           |
 
+### Exposed Secrets Input Parameters
+
+| Parameter     | Type    | Default    | Description                    |
+| ------------- | ------- | ---------- | ------------------------------ |
+| `name`        | string  | (required) | Unique input identifier        |
+| `interval`    | integer | `300`      | Collection interval in seconds |
+| `index`       | string  | `default`  | Target Splunk index            |
+| `account`     | string  | (required) | Account configuration to use   |
+| `hash_emails` | boolean | `false`    | Hash the staff login           |
+
 ### Confidence Threshold Mapping
 
 The confidence threshold maps to DarkStrata threat scores:
@@ -330,6 +357,33 @@ The confidence threshold maps to DarkStrata threat scores:
 | ------------------------------- | ----------------------------------- | ------ |
 | `darkstrata:stix:observed-data` | Individual credential indicators    | High   |
 | `darkstrata:stix:alert`         | Alert bundles (report + indicators) | Low    |
+| `darkstrata:stix:secret`        | Exposed secrets (STIX 2.1 indicator) | Low    |
+
+### Exposed Secrets
+
+`darkstrata:stix:secret` events are STIX 2.1 indicators. Fields:
+
+| Field                | Description                                               |
+| -------------------- | --------------------------------------------------------- |
+| `secret_provider`    | Provider, e.g. `aws`, `github`, `stripe`, `private_key`   |
+| `secret_type`        | Kind of secret, e.g. `access_key`, `token`                |
+| `secret_hint`        | First and last four characters (empty for private keys)   |
+| `file_path`          | File the secret was taken from on the staff machine       |
+| `user`, `threat_key` | Staff login on the infected machine                       |
+| `dest`, `asset_hostname` | Your monitored domain the secret relates to           |
+| `severity`           | `critical` or `high`                                      |
+| `mitre_technique_id` | T1552.001 (Credentials In Files), plus T1552.004 for private keys |
+| `source_type`        | Always `secret`                                           |
+
+Alerts: secret alerts from `/stix/alerts` are tagged `x_darkstrata_source=SECRET`
+by the add-on (bundle and observed-data events), so `source_type` is `secret`
+rather than `malware` on their observed-data and `alert_source` is `secret` on
+the bundle. The credential correlation searches skip them.
+
+Dashboard: **DarkStrata Exposed Secrets** (in the add-on's navigation) shows
+counts, secrets by provider, secret vs credential alerts and a recent list
+with hint, file, staff login and host. The feed carries no open/closed state,
+so counts cover the chosen time range.
 
 ### Sample Event: observed-data
 
@@ -536,6 +590,7 @@ user, description, threat_key, weight, first_seen, last_seen, email
 | **DarkStrata - Malware Credential Detected**           | Malware-sourced creds   | Critical | 100        |
 | **DarkStrata - Third Party Credential Exposure**       | Outbound flow           | Medium   | 50         |
 | **DarkStrata - Potential Malware Campaign**            | 3+ users from malware   | High     | 90         |
+| **DarkStrata - Exposed Secret Detected**               | New exposed secret      | Critical (aws, azure, github, gitlab, stripe, private_key, database) or High | 80 (100 if critical) |
 | **DarkStrata - New Alert Received**                    | New alert bundles       | Info     | -          |
 
 Each correlation search carries static MITRE ATT&CK annotations, shown in ES
@@ -547,6 +602,7 @@ on the notable event and used by the `mitre_attack` risk annotations:
 | Malware Credential Detected         | T1555.003, T1589.001       |
 | Third Party Credential Exposure     | T1589.001                  |
 | Potential Malware Campaign          | T1555.003, T1589.001       |
+| Exposed Secret Detected             | T1552.001, T1552.004       |
 
 The searches also output the per-event `mitre_technique_id` and
 `annotations.mitre_attack` fields, so notables include any further techniques

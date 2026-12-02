@@ -242,3 +242,83 @@ def api_base_url() -> str:
 def api_key() -> str:
     """Test API key."""
     return "test-api-key-12345"
+
+
+# DarkStrata STIX extension id (indicator extensions are keyed by it)
+DARKSTRATA_EXTENSION_ID = "extension-definition--d6132570-7659-4922-9fc4-420e4f8cba63"
+
+
+@pytest.fixture
+def sample_secret_bundle() -> dict[str, Any]:
+    """Synthetic /stix/secrets bundle (stix21). Key-shaped values are assembled at runtime."""
+    aws_hint = "AK" + "IA" + "…" + "WX" + "YZ"
+    return {
+        "type": "bundle",
+        "id": "bundle--secrets-uuid",
+        "objects": [
+            {"type": "extension-definition", "id": DARKSTRATA_EXTENSION_ID},
+            {
+                "type": "indicator",
+                "spec_version": "2.1",
+                "id": "indicator--secret-1",
+                "created": "2026-12-01T10:00:00.000Z",
+                "modified": "2026-12-01T10:00:00.000Z",
+                "name": "Exposed secret: aws access_key on a machine used by dev@example.com",
+                "indicator_types": ["compromised"],
+                "pattern": "[user-account:account_login = 'dev@example.com']",
+                "pattern_type": "stix",
+                "valid_from": "2026-12-01T10:00:00.000Z",
+                "labels": ["darkstrata", "credential-exposure", "source:malware", "flow:outbound", "severity-critical"],
+                "external_references": [
+                    {"source_name": "darkstrata", "external_id": "alert-uuid-1"},
+                    {"source_name": "mitre-attack", "external_id": "T1552.001"},
+                ],
+                "kill_chain_phases": [{"kill_chain_name": "mitre-attack", "phase_name": "credential-access"}],
+                "extensions": {
+                    DARKSTRATA_EXTENSION_ID: {
+                        "extension_type": "property-extension",
+                        "x_darkstrata_credential": {
+                            "source": "SECRET",
+                            "flow": "OUTBOUND",
+                            "threat_score": 5,
+                            "credential_type": "EP",
+                            "asset_hostname": "example.com",
+                            "secret": {
+                                "provider": "aws",
+                                "kind": "access_key",
+                                "display_hint": aws_hint,
+                                "file_rel_path": "Users/dev/.aws/credentials",
+                            },
+                        },
+                    }
+                },
+            },
+            {
+                "type": "indicator",
+                "spec_version": "2.1",
+                "id": "indicator--secret-2",
+                "created": "2026-12-01T11:00:00.000Z",
+                "name": "Exposed secret: private_key ssh_key on a machine used by ops@example.com",
+                "pattern": "[user-account:account_login = 'ops@example.com']",
+                "labels": ["darkstrata", "credential-exposure", "source:malware", "flow:outbound", "severity-critical"],
+                "external_references": [
+                    {"source_name": "mitre-attack", "external_id": "T1552.001"},
+                    {"source_name": "mitre-attack", "external_id": "T1552.004"},
+                ],
+                "extensions": {
+                    DARKSTRATA_EXTENSION_ID: {
+                        "x_darkstrata_credential": {
+                            "source": "SECRET",
+                            "asset_hostname": "example.com",
+                            "secret": {
+                                "provider": "private_key",
+                                "kind": "ssh_key",
+                                "display_hint": "",
+                                "file_rel_path": "Users/ops/.ssh/id_" + "ed25519",
+                            },
+                        },
+                    }
+                },
+            },
+        ],
+    }

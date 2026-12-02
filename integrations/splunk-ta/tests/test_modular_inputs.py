@@ -1,6 +1,6 @@
 """
 Tests for the modular-input entry points (darkstrata_alerts.py,
-darkstrata_indicators.py).
+darkstrata_indicators.py, darkstrata_secrets.py).
 
 These modules subclass ``splunklib.modularinput.Script`` and call
 ``Scheme``/``Argument``/``Event``, none of which can be subclassed or
@@ -134,7 +134,7 @@ def smi_stub(monkeypatch: pytest.MonkeyPatch, mock_splunk_libs: dict[str, MagicM
     monkeypatch.setitem(sys.modules, "splunklib.modularinput", smi)
 
     # Force fresh imports so the input classes bind to the real stubs above.
-    for name in ("darkstrata_inputs", "darkstrata_alerts", "darkstrata_indicators"):
+    for name in ("darkstrata_inputs", "darkstrata_alerts", "darkstrata_indicators", "darkstrata_secrets"):
         monkeypatch.delitem(sys.modules, name, raising=False)
 
     _FakeCheckpointer.store = {}
@@ -331,3 +331,118 @@ def test_indicators_stream_events_fetch_error_reraises(smi_stub: Any, monkeypatc
         mod.DarkStrataIndicators().stream_events(
             _FakeInputs("darkstrata_indicators://x", {"account": "acct"}), MagicMock()
         )
+
+
+# --- stream_events: exposed secrets ------------------------------------------
+
+
+def _http_error(status: int) -> Any:
+    import requests
+
+    response = requests.Response()
+    response.status_code = status
+    return requests.exceptions.HTTPError(f"{status}", response=response)
+
+
+def test_secrets_get_scheme(smi_stub: Any) -> None:
+    scheme = _load("darkstrata_secrets").DarkStrataSecrets().get_scheme()
+    assert scheme.title == "darkstrata_secrets"
+    assert {"name", "account", "hash_emails"} <= {a.name for a in scheme.arguments}
+
+
+def test_secrets_stream_events_checkpoints_cursor(smi_stub: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    mod = _load("darkstrata_secrets")
+    seen: dict[str, Any] = {}
+
+    class FakeClient:
+        def __init__(self, **kwargs: Any) -> None:
+            pass
+
+        def fetch_secrets(self, cursor: Any = None, **kwargs: Any):
+            seen["cursor"] = cursor
+            yield [{"type": "indicator", "id": "indicator--1", "created": "2026-12-01T10:00:00.000Z"}], "c1"
+            yield [{"type": "indicator", "id": "indicator--2", "created": "2026-12-01T11:00:00.000Z"}], "c2"
+
+    _wire(monkeypatch, mod, _make_conf_manager(_account()), FakeClient)
+    key = "darkstrata_secrets_darkstrata_secrets://test"
+    _FakeCheckpointer.store[key] = {"cursor": "c0", "forbidden": True}
+    ew = MagicMock()
+
+    mod.DarkStrataSecrets().stream_events(
+        _FakeInputs("darkstrata_secrets://test", {"account": "a", "index": "main"}), ew
+    )
+
+    assert seen["cursor"] == "c0"  # resumed from its own checkpoint
+    assert ew.write_event.call_count == 2
+    events = [c.args[0] for c in ew.write_event.call_args_list]
+    assert {e.sourcetype for e in events} == {"darkstrata:stix:secret"}
+    # Cursor saved per page; the 403 flag is cleared once secrets flow again
+    assert _FakeCheckpointer.store[key]["cursor"] == "c2"
+    assert "forbidden" not in _FakeCheckpointer.store[key]
+    # Separate from the indicators checkpoint
+    assert not any(k.startswith("darkstrata_indicators_") for k in _FakeCheckpointer.store)
+
+
+def test_secrets_403_warns_once_and_does_not_raise(smi_stub: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    mod = _load("darkstrata_secrets")
+
+    class FakeClient:
+        def __init__(self, **kwargs: Any) -> None:
+            pass
+
+        def fetch_secrets(self, **kwargs: Any):
+            raise _http_error(403)
+            yield  # pragma: no cover
+
+    _wire(monkeypatch, mod, _make_conf_manager(_account()), FakeClient)
+    levels: list[int] = []
+    monkeypatch.setattr(mod.logging.Logger, "log", lambda self, level, *a, **k: levels.append(level))
+    inputs = _FakeInputs("darkstrata_secrets://x", {"account": "a"})
+
+    mod.DarkStrataSecrets().stream_events(inputs, MagicMock())
+    mod.DarkStrataSecrets().stream_events(inputs, MagicMock())
+
+    import logging
+
+    assert levels == [logging.WARNING, logging.DEBUG]
+    assert _FakeCheckpointer.store["darkstrata_secrets_darkstrata_secrets://x"] == {"forbidden": True}
+
+
+def test_secrets_other_http_errors_reraise(smi_stub: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    mod = _load("darkstrata_secrets")
+
+    class FakeClient:
+        def __init__(self, **kwargs: Any) -> None:
+            pass
+
+        def fetch_secrets(self, **kwargs: Any):
+            raise _http_error(500)
+            yield  # pragma: no cover
+
+    _wire(monkeypatch, mod, _make_conf_manager(_account()), FakeClient)
+
+    with pytest.raises(Exception, match="500"):
+        mod.DarkStrataSecrets().stream_events(_FakeInputs("darkstrata_secrets://x", {"account": "a"}), MagicMock())
+
+
+def test_alerts_stream_events_tags_secret_alert(smi_stub: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    mod = _load("darkstrata_alerts")
+    bundle = _alert_bundle()
+    bundle["objects"][0]["name"] = "1 exposed secret found on infected staff machines"
+
+    class FakeClient:
+        def __init__(self, **kwargs: Any) -> None:
+            pass
+
+        def fetch_alerts(self, **kwargs: Any):
+            yield bundle
+
+    _wire(monkeypatch, mod, _make_conf_manager(_account()), FakeClient)
+    ew = MagicMock()
+
+    mod.DarkStrataAlerts().stream_events(_FakeInputs("darkstrata_alerts://s", {"account": "a"}), ew)
+
+    import json
+
+    written = [json.loads(c.args[0].data) for c in ew.write_event.call_args_list]
+    assert [w.get("x_darkstrata_source") for w in written] == ["SECRET", "SECRET"]

@@ -48,6 +48,9 @@ export = system
 [savedsearches/DarkStrata - Potential Malware Campaign]
 export = system
 
+[savedsearches/DarkStrata - Exposed Secret Detected]
+export = system
+
 # Adaptive Response Actions
 [alert_actions]
 export = system
